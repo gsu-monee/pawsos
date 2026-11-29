@@ -1,0 +1,38 @@
+# Generated payloads and scratch output
+out/*
+!out/.gitkeep
+
+# Godot import/cache state. Regenerated on demand: `make catalog` runs
+# --import itself, which is what registers the class_name globals. Committing the
+# cache caused a stale-cache failure mode (it can list scripts that no longer
+# exist), so the whole directory is ignored.
+.godot/
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+uv.lock
+
+# Local credentials. Real values live here; .env.example is the committed
+# template. A bearer token in git is a leaked account.
+.env
+.env.*
+!.env.example
+
+# macOS
+.DS_Store
+
+# Derived game data. These are carved out of the copyrighted game PCK by
+# tools/carve_pck.py, not authored here, and they are large. Anyone with the
+# game can regenerate them exactly:
+#
+#   make tables
+#
+# `data/tables.lock.json` IS committed on purpose: it records which PCK the
+# tables came from, so a stale checkout is detectable.
+data/catalog_compact.bin
+data/fishing_table.json
+
+# Carved PCK copies and scratch artefacts
+*.pck

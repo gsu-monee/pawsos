@@ -1,0 +1,14 @@
+; Minimal Godot project for the catalog dump only.
+;
+; This file exists so `godot --headless --path . --script tools/dump_catalog.gd`
+; can run. Godot refuses to start without a project, and it only registers
+; `class_name` globals (CatalogCompact) during an import pass, which also needs
+; one. It deliberately defines no main scene: the red-team tools are run as
+; scripts, not as a game, and the rest of the client is not part of this repo.
+
+config_version=5
+
+[application]
+
+config/name="CatalogDump"
+config/features=PackedStringArray("4.7")
