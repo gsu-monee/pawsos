@@ -771,6 +771,9 @@ async def main():
                          "(default 20; 0 = derive from fill capacity)")
     ap.add_argument("--restock-bait", default="",
                     help="comma list of bait names/hashes to keep stocked")
+    ap.add_argument("--restock-only", action="store_true",
+                    help="buy the stocked baits up to --restock-qty and exit; "
+                         "no fishing, no selling")
     ap.add_argument("--delay", type=float, default=0.0,
                     help="pause between fish calls (default 0: the RPC is the limit)")
     a = ap.parse_args()
@@ -841,26 +844,12 @@ async def main():
     def usable(h):
         return cost_of(h) <= affordable
 
-    if pref:
-        order = [h for h in pref if stacks.get(h) and usable(h)]
-        order += [h for h, _ in stacks.most_common()
-                  if h not in order and usable(h)]
-    else:
-        order = sorted((h for h in stacks if usable(h)),
-                       key=lambda h: (cost_of(h), -stacks[h]))
-    priced_out = [h for h in stacks if not usable(h)]
-    if priced_out and not order:
-        raise SystemExit(
-            "bait is too expensive to profit from: "
-            + ", ".join(f"{cat.get(str(h), {}).get('n', '?')} "
-                        f"({cost_of(h):g}c)" for h in priced_out)
-            + f"\nthe best target sells for {top_value}c, so bait must cost "
-              f"<= {affordable:g}c. Buy cheap bait (Onion/Leek/Corn, 5c).")
-    if not order:
-        raise SystemExit("no bait owned")
-    bait = order[0]
-
-    # --restock-bait: keep several baits topped up, by name OR hash.
+    # --restock-bait: keep several baits topped up, by name OR hash. Resolved
+    # BEFORE bait selection on purpose: a cold start (the bag holds only the
+    # expensive food a previous run refused to fish) must be able to BUY its way
+    # out. Selecting bait first made that fatal -- the run died with "no bait
+    # owned" on the very line that was supposed to prevent it, so a farm that
+    # finished its stock could never restart itself.
     stock_plan = []
     if a.restock_bait:
         for tok in (x.strip() for x in a.restock_bait.split(",") if x.strip()):
@@ -881,6 +870,65 @@ async def main():
                     print(f"  ! {tok!r} is not a known food item")
                     continue
             stock_plan.append((cat.get(str(h), {}).get("n", tok), h))
+
+    def bait_order():
+        if pref:
+            o = [h for h in pref if stacks.get(h) and usable(h)]
+            o += [h for h, _ in stacks.most_common()
+                  if h not in o and usable(h)]
+        else:
+            o = sorted((h for h in stacks if usable(h)),
+                       key=lambda h: (cost_of(h), -stacks[h]))
+        return o
+
+    def shortfalls():
+        """Units to buy per stocked bait to reach --restock-qty."""
+        want = min(a.restock_qty, MAX_PER_TYPE)
+        need = [(nm, h, want - stacks.get(h, 0)) for nm, h in stock_plan]
+        return [x for x in need if x[2] > 0]
+
+    order = bait_order()
+    priced_out = [h for h in stacks if not usable(h)]
+
+    if a.restock_only:
+        need = shortfalls()
+        if not need:
+            print("  ~ restock-only: every stocked bait is already full")
+        else:
+            print("  ~ restock-only: " + ", ".join(
+                f"{nm} +{q}" for nm, _h, q in need))
+            u = await restock(sess, u, need)
+        print(f"  credits -> {u['credits']}")
+        return
+
+    # Cold start: nothing affordable in the bag. `--restock` can buy the way out,
+    # so try exactly once before treating it as fatal. Retrying here is pointless
+    # when the purchase budget is empty (the save answers 1000 and applies
+    # nothing), and a loop would spin on it.
+    if not order and a.restock and stock_plan:
+        need = shortfalls()
+        if need:
+            print("  ~ no usable bait on hand; cold-start restock: "
+                  + ", ".join(f"{nm} +{q}" for nm, _h, q in need))
+            u = await restock(sess, u, need)
+            owned = ids(u)
+            stacks = Counter(h for h in owned.values() if h in foods)
+            order = bait_order()
+            priced_out = [h for h in stacks if not usable(h)]
+
+    if priced_out and not order:
+        raise SystemExit(
+            "bait is too expensive to profit from: "
+            + ", ".join(f"{cat.get(str(h), {}).get('n', '?')} "
+                        f"({cost_of(h):g}c)" for h in priced_out)
+            + f"\nthe best target sells for {top_value}c, so bait must cost "
+              f"<= {affordable:g}c. Buy cheap bait (Onion/Leek/Corn, 5c)"
+            + (", or wait for the purchase budget to refill and rerun "
+               "with --restock: the cold-start buy was accepted but applied "
+               "nothing." if a.restock and stock_plan else "."))
+    if not order:
+        raise SystemExit("no bait owned; pass --restock --restock-bait to buy some")
+    bait = order[0]
 
     # Real coin cost per catch. Reporting a hardcoded 5c made a Leek/Corn run look
     # better than it is, and net c/min is the metric that drives every decision here.
@@ -943,12 +991,9 @@ async def main():
                 low = max(capacity * 2, a.restock_low)
                 current = held.get(bait, 0)
                 if current < low:
-                    need = []
-                    for nm, h in stock_plan:
-                        want = min(a.restock_qty, MAX_PER_TYPE)
-                        short = want - held.get(h, 0)
-                        if short > 0:
-                            need.append((nm, h, short))
+                    need = [(nm, h, min(a.restock_qty, MAX_PER_TYPE)
+                             - held.get(h, 0)) for nm, h in stock_plan]
+                    need = [x for x in need if x[2] > 0]
                     if need:
                         print(f"  ~ bait low ({current} < {low}): restocking "
                               + ", ".join(f"{nm} +{q}" for nm, _h, q in need))
@@ -968,13 +1013,31 @@ async def main():
                     print(f"  ~ switching bait to "
                           f"{cat.get(str(bait), {}).get('n')} "
                           f"({bait_cost:g}c each)")
+            if not bait_ids and a.restock and stock_plan and not STOP:
+                # The bait drained past the low-water mark inside one flush (a
+                # deferred purchase applies nothing, so the branch above can be
+                # skipped entirely and the fill then runs the bag dry). One
+                # emergency buy, then re-derive: if it also applies nothing the
+                # budget really is empty and waiting is the only fix.
+                held = counts_of(u)
+                need = [(nm, h, min(a.restock_qty, MAX_PER_TYPE)
+                         - held.get(h, 0)) for nm, h in stock_plan]
+                need = [x for x in need if x[2] > 0]
+                if need:
+                    print("  ~ bait drained to zero; emergency restock: "
+                          + ", ".join(f"{nm} +{q}" for nm, _h, q in need))
+                    u = await restock(sess, u, need)
+                    owned = ids(u)
+                    bait_ids = sorted(i for i, h in owned.items() if h == bait)
             if not bait_ids:
                 # Do NOT fall through to an expensive bait to "keep going": the
                 # purchase limiter will refuse most restocks, and fishing a 49c
                 # fish with 100c bait is worse than idling. Stop and say why.
                 print("\nout of usable bait. Expensive food left in the bag is "
                       "deliberately not used -- it would fish at a loss.")
-                print("   buy cheap bait (Onion/Leek/Corn, 5c) and restart")
+                print("   the purchase budget is empty (saves answer 1000 and "
+                      "apply nothing); wait ~30s and rerun:")
+                print("   make autofarm-stock   # then: make autofarm-run")
                 break
             if len(bait_ids) < capacity:
                 print(f"  ~ bait short: {len(bait_ids)} available against "

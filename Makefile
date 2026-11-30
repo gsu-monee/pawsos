@@ -59,7 +59,7 @@ CARVE_FLAGS = $(if $(PCK_FILE),--pck-file "$(PCK_FILE)",) $(if $(PCK_URL),--pck-
 .PHONY: help deps check \
         token token-check \
         autofarm autofarm-run autofarm-stop autofarm-status autofarm-once \
-        autofarm-dry autofarm-stock autofarm-check \
+        autofarm-dry autofarm-stock autofarm-restock autofarm-check \
         catalog tables tables-check tables-carve tables-catalog tables-discover \
         clean clean-payload
 
@@ -158,10 +158,14 @@ autofarm-status: ## Net c/min, catch rate and error count for the current log
 	@$(PYTHON) $(STATUS) out/logs/autofarm_run.log
 
 autofarm-dry: ## Show the autofarm plan, send nothing
-	$(RUN) $(AUTOFARM) --dry-run
+	$(RUN) $(AUTOFARM) $(AUTOFARM_ALL) --dry-run
 
 autofarm-stock: ## Top up the bait list only, then stop
-	$(RUN) $(AUTOFARM) $(AUTOFARM_ALL) --rounds 1 --max-sells 0
+	$(RUN) $(AUTOFARM) $(AUTOFARM_ALL) --restock-only
+
+autofarm-restock: ## Restock the bait list, then start the farm (cold-start safe)
+	@$(RUN) $(AUTOFARM) $(AUTOFARM_ALL) --restock-only && \
+		$(MAKE) --no-print-directory autofarm-run
 
 autofarm-check: ## Syntax-check the autofarm tooling
 	@$(PYTHON) -m py_compile $(AUTOFARM) && echo "syntax OK"

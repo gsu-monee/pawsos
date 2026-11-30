@@ -39,6 +39,25 @@ make autofarm        # fish, sell, restock, until you stop it
 `make help` lists every target. `make autofarm-run` runs it in the background
 with a log, and `make autofarm-status` reports net coins/minute.
 
+### When the bag runs dry
+
+A run can end up holding only expensive food (King Burger, Teal Rococo Cake).
+The farm refuses to fish that because it would lose coins, so it needs to buy
+cheap bait before it can do anything. Three targets cover that, and none of them
+require a working bait stock first:
+
+```bash
+make autofarm-dry       # print the plan the real run would use, send nothing
+make autofarm-stock     # buy the STOCK list up to RESTOCK_QTY, then exit
+make autofarm-restock   # restock, then start the farm
+```
+
+`make autofarm-run` also handles the cold start itself: if nothing affordable is
+on hand and `--restock` is set, it makes one purchase attempt before giving up.
+A save carrying buys answers `1000` and may apply nothing, so that attempt can
+legitimately fail; the message then says to wait ~30s for the purchase budget
+and rerun `make autofarm-stock`.
+
 ## What the farm does
 
 `tools/fish_autofarm.py` fills a few fish slots, then sells the whole catch in
